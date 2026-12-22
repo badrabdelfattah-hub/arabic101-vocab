@@ -156,8 +156,8 @@ const chap = (n) => S.chapters.find((c) => c.n === +n);
 const keyOf = (c, a) => `${c.n}:${a.id}`;
 
 const STAGES = [
-  ["rec", "👀 Step 1 · Recognize", "Get to know the new words: match, flip and choose."],
-  ["prac", "✏️ Step 2 · Practice", "Use the words: complete sentences, type and write."],
+  ["rec", "👀 Step 1 · Recognize", "Get to know the key words: listen and choose."],
+  ["prac", "✏️ Step 2 · Practice", "Use the key words in sentences."],
   ["game", "🎮 Step 3 · Play", "Review all the words with fast games."]
 ];
 function home() {
@@ -192,7 +192,7 @@ function chapterPage(n) {
       return el("div", {}, el("h3", { class: "stagehead" }, h), el("p", { class: "muted stagesub" }, sub), el("div", { class: "list" }, ...list.map(row)));
     }),
     story.length ? el("h2", { class: "parthead" }, "Part 2 · The Story · القِصّة") : null,
-    story.length ? el("p", { class: "muted stagesub" }, "Watch the story video, then answer the questions. Each question page has the video, so you can watch again.") : null,
+    story.length ? el("p", { class: "muted stagesub" }, "Watch the story video, then answer the True / False questions. The question page has the video too, so you can watch again.") : null,
     vid ? videoPlayer(vid, story[0].audio.khalid ? "🎬 Khalid’s story · قِصّة خالِد" : "🎬 Maha’s story · قِصّة مَها") : null,
     story.length ? el("div", { class: "list" }, ...story.map(row)) : null);
 }
