@@ -185,7 +185,7 @@ function chapterPage(n) {
   const vid = story[0] && story[0].audio && story[0].audio.video;
   shell([" › ", `Chapter ${c.n}`], el("div", { class: "chnum" }, `Chapter ${c.n}`), el("div", { class: "chtitle-ar" }, c.ar), el("h1", {}, c.en),
     el("h2", { class: "parthead" }, "Part 1 · Vocabulary · المُفْرَدات"),
-    el("a", { class: "row fcrow", href: `#/fc/${c.n}` }, el("span", { class: "id" }, "🃏"), el("span", { class: "t" }, `Flashcards: ${nCards} words with meaning, example and audio`),
+    el("a", { class: "row fcrow", href: `#/fc/${c.n}` }, el("span", { class: "id" }, "🃏"), el("span", { class: "t" }, `Flashcards & games: ${nCards} key words — flashcards, Learn, Test, Match, Listen & Write, Word Drop`),
       known ? el("span", { class: "done" }, `✓ ${known} / ${nCards} known`) : null),
     ...STAGES.map(([st, h, sub]) => {
       const list = c.acts.filter((a) => a.stage === st); if (!list.length) return null;
@@ -197,66 +197,365 @@ function chapterPage(n) {
     story.length ? el("div", { class: "list" }, ...story.map(row)) : null);
 }
 
-/* ---------------- flashcards ---------------- */
-function flashPage(n) {
+/* ---------------- flashcards & study modes ---------------- */
+const MODES = [
+  ["cards", "🃏", "Flashcards", "Flip through the words"],
+  ["learn", "🎯", "Learn", "Practise until you know every word"],
+  ["test", "📝", "Test", "Check yourself with a quick test"],
+  ["match", "🧩", "Match", "Match words and meanings against the clock"],
+  ["spell", "🎧", "Listen & Write", "Hear the word, then write it"],
+  ["drop", "🌠", "Word Drop", "Catch each falling word in time"]
+];
+const mainForm = (ar) => String(ar).split(/\s+ج\.\s+/)[0].replace(/\(.*?\)/g, " ").replace(/\+.*$/, " ").trim();
+const arForms = (ar) => { const m = mainForm(ar); return [m, ...m.split(/\s*[\/=]\s*/)].map((x) => norm(x)).filter(Boolean); };
+const arOk = (typed, ar) => { const t = norm(typed); if (!t) return false; const f = arForms(ar); return f.includes(t) || f.includes(norm("ال" + t)) || f.some((x) => x.replace(/^ال/, "") === t.replace(/^ال/, "")); };
+const enShort = (en) => String(en);
+function pickOthers(list, card, n, key) { return shuffle(list.filter((x) => x !== card && x[key] !== card[key])).slice(0, n); }
+function arSpan(t, cls = "") { return el("span", { class: "ar " + cls, dir: "rtl", lang: "ar" }, t); }
+function sayBtn(w, big) { return el("button", { class: "btn ghost say" + (big ? " big" : ""), title: "Listen", onclick: (e) => { e.stopPropagation(); sayWord(w); } }, "🔊"); }
+
+function flashPage(n, mode) {
   const c = chap(n); if (!c) return home();
-  AU.pause(); window.__mute = false; window.__cur = { n: c.n, id: "Flashcards", title: "Flashcards", stage: "fc" };
-  const all = S.cards[c.n] || [];
-  const getKnown = () => new Set(store.get("vs_known", {})[c.n] || []);
-  const setKnown = (set) => { const k = store.get("vs_known", {}); k[c.n] = [...set]; store.set("vs_known", k); };
-  let known = getKnown(), order = all.map((_, i) => i), pos = 0, flipped = false, enFirst = false, onlyLearning = false, autoPlay = store.get("vs_auto", true);
-  const deckArea = el("div"), listArea = el("div", { style: "display:none" });
-  const rebuild = () => { const base = all.map((_, i) => i).filter((i) => !onlyLearning || !known.has(i)); order = base; pos = 0; flipped = false; paint(); };
-  const tog = (label, get, set) => { const b = el("button", { class: "btn" + (get() ? " sel" : ""), onclick: () => { set(!get()); b.classList.toggle("sel", get()); } }, label); return b; };
-  const counter = el("div", { class: "fc-count" });
-  const card = el("div", { class: "fc", tabindex: "0", role: "button", "aria-label": "Flip card", onclick: () => flip(), onkeydown: (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); } } });
-  const knowBtn = el("button", { class: "btn ok", onclick: () => mark(true) }, "✓ I know it");
-  const learnBtn = el("button", { class: "btn", onclick: () => mark(false) }, "↻ Still learning");
-  function face(i) {
-    const w = all[i]; const front = el("div", { class: "fc-side" }), back = el("div", { class: "fc-side" });
-    const say = el("button", { class: "btn ghost fc-say", title: "Listen", onclick: (e) => { e.stopPropagation(); sayWord(w.ar); } }, "🔊");
-    const arBlock = [el("div", { class: "fc-ar ar", dir: "rtl" }, w.ar), say];
-    const enBlock = [el("div", { class: "fc-en" }, w.en)];
-    const exBlock = w.ex ? [el("div", { class: "fc-exlab" }, "Example · مِثال"), el("div", { class: "fc-ex ar", dir: "rtl" }, w.ex)] : [];
-    if (!enFirst) { front.append(...arBlock, el("div", { class: "fc-hint" }, "Tap the card to see the meaning")); back.append(el("div", { class: "fc-ar small ar", dir: "rtl" }, w.ar), ...enBlock, ...exBlock); }
-    else { front.append(...enBlock, el("div", { class: "fc-hint" }, "Say the Arabic word, then tap to check")); back.append(...arBlock, ...exBlock); }
-    return flipped ? back : front;
-  }
-  function paint() {
-    if (!order.length) { card.replaceChildren(el("div", { class: "fc-side" }, el("div", { class: "fc-en" }, "🎉 You know all the words in this chapter!"), el("div", { class: "fc-hint" }, "Turn off “Only words I’m still learning” to see them all again."))); counter.textContent = ""; return; }
-    const i = order[pos]; card.classList.toggle("back", flipped); card.replaceChildren(face(i));
-    counter.textContent = `${pos + 1} / ${order.length}` + (known.has(i) ? " · ✓ known" : "") + `   ·   ${known.size} of ${all.length} known`;
-    if (autoPlay && ((!enFirst && !flipped) || (enFirst && flipped))) sayWord(all[i].ar);
-  }
-  function flip() { if (!order.length) return; flipped = !flipped; paint(); }
-  function go(d) { if (!order.length) return; pos = (pos + d + order.length) % order.length; flipped = false; paint(); }
-  function mark(k) {
-    if (!order.length) return; const i = order[pos]; k ? known.add(i) : known.delete(i); setKnown(known);
-    saveScore(keyOf(c, { id: "FC" }), known.size, all.length);
-    if (onlyLearning && k) { order = order.filter((x) => x !== i); if (pos >= order.length) pos = 0; flipped = false; paint(); } else go(1);
-  }
-  const controls = el("div", { class: "fc-nav" },
-    el("button", { class: "btn", onclick: () => go(-1) }, "← Back"), el("button", { class: "btn primary", onclick: flip }, "Flip"), el("button", { class: "btn", onclick: () => go(1) }, "Next →"));
-  const opts = el("div", { class: "fc-opts" },
-    el("button", { class: "btn", onclick: () => { order = shuffle(order); pos = 0; flipped = false; paint(); } }, "🔀 Shuffle"),
-    tog("English first", () => enFirst, (v) => { enFirst = v; flipped = false; paint(); }),
-    tog("Only words I’m still learning", () => onlyLearning, (v) => { onlyLearning = v; rebuild(); }),
-    tog("🔊 Play audio automatically", () => autoPlay, (v) => { autoPlay = v; store.set("vs_auto", v); }),
-    el("button", { class: "btn", onclick: () => { known = new Set(); setKnown(known); rebuild(); } }, "Reset “known”"));
-  deckArea.append(counter, card, el("div", { class: "fc-nav" }, learnBtn, knowBtn), controls, opts);
-  listArea.append(el("div", { class: "fc-table" }, ...all.map((w) => el("div", { class: "fc-trow" },
-    el("div", { class: "fc-tw" }, el("span", { class: "ar", dir: "rtl" }, w.ar), hearBtn(w.ar)), el("div", { class: "fc-te" }, w.en), el("div", { class: "fc-tx ar", dir: "rtl" }, w.ex || "")))));
-  const tabs = el("div", { class: "speed fc-tabs" });
-  const tabBtn = (label, show) => el("button", { class: "btn" + (show === deckArea ? " sel" : ""), onclick: (e) => { deckArea.style.display = show === deckArea ? "" : "none"; listArea.style.display = show === listArea ? "" : "none"; [...tabs.children].forEach((b) => b.classList.remove("sel")); e.target.classList.add("sel"); } }, label);
-  tabs.append(tabBtn("🃏 Cards", deckArea), tabBtn("📋 Word list", listArea));
-  document.onkeydown = (e) => { if (location.hash.indexOf("#/fc/") !== 0 || deckArea.style.display === "none" || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
+  AU.pause(); window.__mute = false; document.onkeydown = null;
+  if (window.__dropStop) { window.__dropStop(); window.__dropStop = null; }
+  mode = MODES.some((m) => m[0] === mode) ? mode : "cards";
+  const M = MODES.find((m) => m[0] === mode);
+  window.__cur = { n: c.n, id: "Flashcards" + (mode === "cards" ? "" : " · " + M[2]), title: "Flashcards" + (mode === "cards" ? "" : ": " + M[2]), stage: "fc" };
+  const deck = S.cards[c.n] || [];
+  const area = el("div", { class: "st-area" });
+  const tabs = el("div", { class: "st-modes" }, ...MODES.map(([k, ic, name]) =>
+    el("a", { class: "st-mode" + (k === mode ? " on" : ""), href: `#/fc/${c.n}/${k}` }, el("span", { class: "st-ic" }, ic), el("span", {}, name))));
   shell([" › ", el("a", { href: `#/ch/${n}` }, `Chapter ${c.n}`), " › ", "Flashcards"],
-    el("div", { class: "chnum" }, `Chapter ${c.n} · Flashcards`), el("h1", {}, "Vocabulary flashcards"), el("div", { class: "chtitle-ar", style: "text-align:left" }, c.ar),
-    el("div", { class: "instr" }, "Tap a card to flip it. Press 🔊 to hear the word. Mark each word “I know it” or “Still learning”, then practise only the words you are still learning."),
-    tabs, deckArea, listArea,
+    el("div", { class: "chnum" }, `Chapter ${c.n} · ${deck.length} key words`),
+    el("div", { class: "st-head" }, el("h1", {}, "Vocabulary"), arSpan(c.ar, "st-headar")),
+    tabs, area,
     el("div", { class: "nav2" }, el("span"), el("a", { class: "btn link", href: `#/ch/${n}` }, "All of Chapter " + n),
       c.acts[0] ? el("a", { class: "btn link primary", href: `#/a/${n}/${encodeURIComponent(c.acts[0].id)}` }, "Activities →") : el("span")));
-  paint();
+  ({ cards: modeCards, learn: modeLearn, test: modeTest, match: modeMatch, spell: modeSpell, drop: modeDrop })[mode](area, c, deck);
+}
+
+/* ---- Flashcards ---- */
+function modeCards(area, c, deck) {
+  const kKey = "vs_known";
+  const getKnown = () => new Set(store.get(kKey, {})[c.n] || []);
+  const setKnown = (s) => { const k = store.get(kKey, {}); k[c.n] = [...s]; store.set(kKey, k); };
+  let known = getKnown(), order = deck.map((_, i) => i), pos = 0, flipped = false;
+  let enFirst = store.get("vs_enfirst", false), autoPlay = store.get("vs_auto", true), track = store.get("vs_track", false);
+  let sessLearn = new Set(), sessKnow = new Set(), done = false;
+  const bar = el("div", { class: "st-bar" }, el("i"));
+  const count = el("div", { class: "st-count" });
+  const inner = el("div", { class: "fl-inner" });
+  const card = el("div", { class: "fl", tabindex: "0", role: "button", "aria-label": "Flip card" }, inner);
+  card.onclick = () => flip();
+  const navRow = el("div", { class: "fl-nav" });
+  const tools = el("div", { class: "fl-tools" });
+  const face = (i, side) => {
+    const w = deck[i]; const showAr = (side === "front") !== enFirst;
+    if (showAr) return el("div", { class: "fl-face " + side }, el("div", { class: "fl-tag" }, side === "front" ? "Term" : "Answer"), arSpan(w.ar, "fl-ar"), sayBtn(w.ar, true));
+    return el("div", { class: "fl-face " + side }, el("div", { class: "fl-tag" }, side === "front" ? "Meaning" : "Answer"),
+      el("div", { class: "fl-en" }, w.en), w.ex && !enFirst ? el("div", { class: "fl-ex" }, el("div", { class: "fl-exl" }, "Example · مِثال"), arSpan(w.ex)) : null);
+  };
+  function paint() {
+    if (done) return summary();
+    if (!order.length) { order = deck.map((_, i) => i); }
+    const i = order[pos];
+    inner.replaceChildren(face(i, "front"), face(i, "back"));
+    card.classList.toggle("flipped", flipped);
+    count.textContent = `${pos + 1} / ${order.length}`;
+    bar.firstChild.style.width = `${Math.round(100 * (pos + 1) / order.length)}%`;
+    navRow.replaceChildren(...(track
+      ? [el("button", { class: "fl-round bad", title: "Still learning", onclick: () => mark(false) }, "✗", el("small", {}, String(sessLearn.size))), count,
+         el("button", { class: "fl-round ok", title: "Know", onclick: () => mark(true) }, "✓", el("small", {}, String(sessKnow.size)))]
+      : [el("button", { class: "fl-round", title: "Previous", onclick: () => go(-1) }, "←"), count, el("button", { class: "fl-round", title: "Next", onclick: () => go(1) }, "→")]));
+    if (autoPlay && !flipped && !enFirst) sayWord(deck[i].ar);
+    if (autoPlay && flipped && enFirst) sayWord(deck[i].ar);
+  }
+  function flip() { flipped = !flipped; card.classList.toggle("flipped", flipped); if (autoPlay && flipped && enFirst) sayWord(deck[order[pos]].ar); }
+  function go(d) { const np = pos + d; if (np < 0) return; if (np >= order.length) { if (track) { done = true; return paint(); } pos = 0; } else pos = np; flipped = false; paint(); }
+  function mark(k) {
+    const i = order[pos]; (k ? sessKnow : sessLearn).add(i); (k ? sessLearn : sessKnow).delete(i);
+    k ? known.add(i) : known.delete(i); setKnown(known); card.classList.add(k ? "swipe-r" : "swipe-l");
+    setTimeout(() => { card.classList.remove("swipe-r", "swipe-l"); if (pos + 1 >= order.length) { done = true; paint(); } else go(1); }, 220);
+  }
+  function summary() {
+    saveScore(keyOf(c, { id: "FC" }), known.size, deck.length);
+    const left = [...sessLearn];
+    area.replaceChildren(el("div", { class: "card st-done" },
+      el("div", { class: "st-big" }, left.length ? "Nice work! 💪" : "You know them all! 🎉"),
+      el("div", { class: "st-stats" }, el("div", { class: "st-stat ok" }, el("b", {}, String(sessKnow.size)), "Know"), el("div", { class: "st-stat bad" }, el("b", {}, String(left.length)), "Still learning")),
+      el("div", { class: "fl-tools" },
+        left.length ? el("button", { class: "btn primary", onclick: () => { order = shuffle(left); pos = 0; flipped = false; done = false; sessLearn = new Set(); sessKnow = new Set(); build(); } }, `Keep reviewing ${left.length} word${left.length > 1 ? "s" : ""}`) : null,
+        el("button", { class: "btn", onclick: () => { order = deck.map((_, i) => i); pos = 0; flipped = false; done = false; sessLearn = new Set(); sessKnow = new Set(); build(); } }, "Restart flashcards"),
+        el("a", { class: "btn", href: `#/fc/${c.n}/learn` }, "🎯 Try Learn"))), termList());
+  }
+  const tog = (label, get, set) => { const b = el("button", { class: "chip" + (get() ? " on" : "") }, label); b.onclick = () => { set(!get()); b.classList.toggle("on", get()); }; return b; };
+  function build() {
+    tools.replaceChildren(
+      el("button", { class: "chip", onclick: () => { order = shuffle(order); pos = 0; flipped = false; paint(); toast("Shuffled 🔀"); } }, "🔀 Shuffle"),
+      tog("Show English first", () => enFirst, (v) => { enFirst = v; store.set("vs_enfirst", v); flipped = false; paint(); }),
+      tog("🔊 Auto-play audio", () => autoPlay, (v) => { autoPlay = v; store.set("vs_auto", v); }),
+      tog("Track progress", () => track, (v) => { track = v; store.set("vs_track", v); paint(); }));
+    area.replaceChildren(bar, card, navRow, tools, el("p", { class: "muted st-hint" }, "Click the card or press Space to flip · ← → to move" + (track ? " · ✗ / ✓ to sort the word" : "")), termList());
+    paint();
+  }
+  document.onkeydown = (e) => {
+    if (!location.hash.startsWith(`#/fc/${c.n}`) || done || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if (e.key === " ") { e.preventDefault(); flip(); }
+    else if (e.key === "ArrowRight") track ? mark(true) : go(1);
+    else if (e.key === "ArrowLeft") track ? mark(false) : go(-1);
+  };
+  function termList() {
+    const kn = getKnown();
+    return el("div", { class: "st-terms" }, el("h2", {}, `Terms in this set (${deck.length})`),
+      ...deck.map((w, i) => el("div", { class: "st-term" + (kn.has(i) ? " known" : "") },
+        el("div", { class: "st-tar" }, arSpan(w.ar), sayBtn(w.ar)), el("div", { class: "st-ten" }, w.en), el("div", { class: "st-tex" }, w.ex ? arSpan(w.ex) : ""))));
+  }
+  build();
+}
+
+/* ---- Learn ---- */
+function modeLearn(area, c, deck) {
+  let typing = store.get("vs_learntype", true);
+  const lvl = deck.map(() => 0); let round = [], qi = 0, roundNo = 0, correct = 0, asked = 0;
+  const target = () => (typing ? 2 : 1);
+  const mastered = () => lvl.filter((l) => l >= target()).length;
+  const prog = el("div", { class: "lr-prog" });
+  const box = el("div", { class: "card lr-box" });
+  function paintProg() {
+    const m = mastered(), f = lvl.filter((l) => l > 0 && l < target()).length;
+    prog.replaceChildren(el("div", { class: "lr-seg" }, el("span", { class: "lr-dot new" }), `Not studied ${deck.length - m - f}`),
+      el("div", { class: "lr-seg" }, el("span", { class: "lr-dot fam" }), `Learning ${f}`),
+      el("div", { class: "lr-seg" }, el("span", { class: "lr-dot mas" }), `Mastered ${m}`),
+      el("div", { class: "st-bar" }, el("i", { style: `width:${Math.round(100 * m / deck.length)}%` })));
+  }
+  function newRound() {
+    const pool = deck.map((_, i) => i).filter((i) => lvl[i] < target());
+    if (!pool.length) return finish();
+    roundNo++; round = shuffle(pool).slice(0, 7); qi = 0; ask();
+  }
+  function ask() {
+    paintProg();
+    if (qi >= round.length) return endRound();
+    const i = round[qi], w = deck[i];
+    if (lvl[i] === 0 || !typing) {
+      const arPrompt = Math.random() < 0.6;
+      const opts = shuffle([w, ...pickOthers(deck, w, 3, arPrompt ? "en" : "ar")]);
+      const prompt = arPrompt ? el("div", { class: "lr-prompt" }, el("div", { class: "fl-tag" }, "Term"), arSpan(w.ar, "lr-ar"), sayBtn(w.ar)) : el("div", { class: "lr-prompt" }, el("div", { class: "fl-tag" }, "Meaning"), el("div", { class: "lr-en" }, w.en));
+      if (arPrompt) sayWord(w.ar);
+      const grid = el("div", { class: "lr-opts" });
+      opts.forEach((o, k) => grid.append(el("button", { class: "lr-opt", onclick: (e) => answer(o === w, e.currentTarget) }, el("span", { class: "lr-k" }, String(k + 1)), arPrompt ? el("span", {}, o.en) : arSpan(o.ar))));
+      box.replaceChildren(prompt, el("div", { class: "muted lr-sub" }, arPrompt ? "Choose the meaning" : "Choose the Arabic word"), grid);
+      function answer(ok, btn) {
+        if (box.dataset.locked) return; box.dataset.locked = "1"; asked++;
+        [...grid.children].forEach((b, k) => { if (opts[k] === w) b.classList.add("right"); });
+        if (!ok) btn.classList.add("wrong");
+        result(ok, i);
+      }
+    } else {
+      const inp = el("input", { class: "ans lr-input", placeholder: "اكتب بالعربية · Type the Arabic", autocomplete: "off" });
+      const prompt = el("div", { class: "lr-prompt" }, el("div", { class: "fl-tag" }, "Meaning"), el("div", { class: "lr-en" }, w.en));
+      const form = el("form", { class: "lr-form", onsubmit: (e) => { e.preventDefault(); if (box.dataset.locked) return; box.dataset.locked = "1"; asked++; const ok = arOk(inp.value, w.ar); inp.classList.add(ok ? "right" : "wrong"); result(ok, i, true); } },
+        inp, el("div", { class: "lr-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => { if (box.dataset.locked) return; box.dataset.locked = "1"; asked++; result(false, i, true); } }, "Don't know?"), el("button", { class: "btn primary" }, "Answer")));
+      box.replaceChildren(prompt, el("div", { class: "muted lr-sub" }, "Write the Arabic word (vowel marks are optional)"), form);
+      attachKB(inp); inp.focus();
+    }
+    delete box.dataset.locked;
+  }
+  function result(ok, i, written) {
+    const w = deck[i];
+    if (ok) { correct++; lvl[i] = Math.min(lvl[i] + 1, 2); } else lvl[i] = 0;
+    sayWord(w.ar);
+    const fb = el("div", { class: "lr-fb " + (ok ? "ok" : "bad") },
+      el("b", {}, ok ? ["Great job! 👏", "You've got it! ✨", "Correct! 🎉"][Math.floor(Math.random() * 3)] : "Not quite — study this one:"),
+      ok && !written ? null : el("div", { class: "lr-ans" }, arSpan(w.ar, "lr-ar"), el("span", {}, " = " + w.en)),
+      w.ex ? el("div", { class: "lr-ex" }, arSpan(w.ex)) : null,
+      el("button", { class: "btn primary", onclick: () => { qi++; ask(); } }, "Continue →"));
+    box.append(fb); paintProg();
+    fb.querySelector("button").focus();
+  }
+  function endRound() {
+    box.replaceChildren(el("div", { class: "st-big" }, `Round ${roundNo} done!`),
+      el("p", {}, `${mastered()} of ${deck.length} words mastered.`),
+      el("button", { class: "btn primary", onclick: newRound }, "Continue to next round →"));
+  }
+  function finish() {
+    saveScore(keyOf(c, { id: "FC-learn" }), correct, asked || 1);
+    box.replaceChildren(el("div", { class: "st-big" }, "🏆 You've mastered all the words!"),
+      el("p", {}, `${correct} correct out of ${asked} answers.`),
+      el("div", { class: "fl-tools" }, el("button", { class: "btn primary", onclick: () => modeLearn(area, c, deck) }, "Learn again"), el("a", { class: "btn", href: `#/fc/${c.n}/test` }, "📝 Take a test")));
+  }
+  const opt = el("label", { class: "chip" + (typing ? " on" : "") }, "✍️ Include writing questions");
+  opt.onclick = () => { typing = !typing; store.set("vs_learntype", typing); modeLearn(area, c, deck); };
+  area.replaceChildren(el("div", { class: "fl-tools left" }, opt), prog, box);
+  document.onkeydown = (e) => { if (/^[1-4]$/.test(e.key) && !/INPUT/.test(document.activeElement.tagName)) { const b = box.querySelectorAll(".lr-opt")[+e.key - 1]; b && b.click(); } };
+  newRound();
+}
+
+/* ---- Test ---- */
+function modeTest(area, c, deck) {
+  const N = Math.min(deck.length, 20);
+  let cnt = Math.min(N, 12), types = store.get("vs_testtypes", { tf: true, mc: true, wr: true });
+  function setup() {
+    const t = (k, label) => { const b = el("button", { class: "chip" + (types[k] ? " on" : "") }, label); b.onclick = () => { types[k] = !types[k]; if (!types.tf && !types.mc && !types.wr) types[k] = true; store.set("vs_testtypes", types); setup(); }; return b; };
+    const sel = el("select", { class: "ts-sel", onchange: (e) => (cnt = +e.target.value) }, ...[5, 10, 12, 15, 20, deck.length].filter((v, i, a) => v <= deck.length && a.indexOf(v) === i).map((v) => { const o = el("option", { value: v }, String(v)); if (v === cnt) o.selected = true; return o; }));
+    area.replaceChildren(el("div", { class: "card ts-setup" }, el("h2", {}, "Set up your test"),
+      el("div", { class: "ts-line" }, el("span", {}, "Questions "), sel, el("span", { class: "muted" }, ` (max ${deck.length})`)),
+      el("div", { class: "ts-line" }, el("span", {}, "Question types "), t("tf", "True / False"), t("mc", "Multiple choice"), t("wr", "Written")),
+      el("button", { class: "btn primary", onclick: start }, "Start test")));
+  }
+  function start() {
+    const ks = Object.keys(types).filter((k) => types[k]);
+    const picks = shuffle(deck).slice(0, cnt);
+    const qs = picks.map((w, i) => ({ w, type: ks[i % ks.length] }));
+    const order = ["tf", "mc", "wr"]; qs.sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+    const checks = [];
+    const body = el("div", { class: "ts-list" });
+    const sec = { tf: "True or False", mc: "Multiple choice", wr: "Written" }; let last = "";
+    qs.forEach((q, k) => {
+      if (q.type !== last) { last = q.type; body.append(el("h3", { class: "ts-sec" }, sec[q.type])); }
+      const card = el("div", { class: "card ts-q" }, el("div", { class: "ts-num" }, `${k + 1} of ${qs.length}`));
+      if (q.type === "tf") {
+        const isTrue = Math.random() < 0.5; const shown = isTrue ? q.w : pickOthers(deck, q.w, 1, "en")[0];
+        let val = null; const bs = [["True", true], ["False", false]].map(([l, v]) => { const b = el("button", { class: "lr-opt", onclick: () => { val = v; bs.forEach((x) => x.classList.remove("pick")); b.classList.add("pick"); } }, l); return b; });
+        card.append(el("div", { class: "ts-pair" }, el("div", {}, el("div", { class: "fl-tag" }, "Term"), arSpan(q.w.ar, "lr-ar"), sayBtn(q.w.ar)), el("div", {}, el("div", { class: "fl-tag" }, "Meaning"), el("div", { class: "lr-en" }, shown.en))), el("div", { class: "lr-opts two" }, ...bs));
+        checks.push(() => { const ok = val === isTrue; bs.forEach((b, j) => { if ((j === 0) === isTrue) b.classList.add("right"); else if (b.classList.contains("pick")) b.classList.add("wrong"); }); if (!isTrue) card.append(el("div", { class: "ts-fix" }, "Correct meaning: " + q.w.en)); return ok; });
+      } else if (q.type === "mc") {
+        const opts = shuffle([q.w, ...pickOthers(deck, q.w, 3, "en")]); let val = null;
+        const bs = opts.map((o) => { const b = el("button", { class: "lr-opt", onclick: () => { val = o; bs.forEach((x) => x.classList.remove("pick")); b.classList.add("pick"); } }, o.en); return b; });
+        card.append(el("div", { class: "lr-prompt" }, arSpan(q.w.ar, "lr-ar"), sayBtn(q.w.ar)), el("div", { class: "lr-opts" }, ...bs));
+        checks.push(() => { bs.forEach((b, j) => { if (opts[j] === q.w) b.classList.add("right"); else if (b.classList.contains("pick")) b.classList.add("wrong"); }); return val === q.w; });
+      } else {
+        const inp = el("input", { class: "ans lr-input", placeholder: "اكتب بالعربية", autocomplete: "off" });
+        card.append(el("div", { class: "lr-prompt" }, el("div", { class: "fl-tag" }, "Meaning"), el("div", { class: "lr-en" }, q.w.en)), inp);
+        checks.push(() => { const ok = arOk(inp.value, q.w.ar); inp.classList.add(ok ? "right" : "wrong"); if (!ok) card.append(el("div", { class: "ts-fix" }, "Answer: ", arSpan(q.w.ar))); inp.disabled = true; return ok; });
+      }
+      body.append(card);
+    });
+    const res = el("div");
+    const submit = el("button", { class: "btn primary big" }, "Submit test");
+    submit.onclick = () => {
+      let g = 0; checks.forEach((f) => { if (f()) g++; }); submit.remove();
+      area.querySelectorAll(".lr-opt").forEach((b) => (b.disabled = true));
+      const pct = Math.round(100 * g / qs.length);
+      saveScore(keyOf(c, { id: "FC-test" }), g, qs.length);
+      res.replaceChildren(el("div", { class: "card st-done" }, el("div", { class: "st-big" }, `${pct}%  ${pct >= 90 ? "🌟" : pct >= 70 ? "👍" : "💪"}`), el("p", {}, `${g} of ${qs.length} correct`),
+        el("div", { class: "fl-tools" }, el("button", { class: "btn primary", onclick: start }, "New test"), el("a", { class: "btn", href: `#/fc/${c.n}/learn` }, "🎯 Practise with Learn"))));
+      area.prepend(res); window.scrollTo(0, 0);
+    };
+    area.replaceChildren(res, body, submit);
+    area.querySelectorAll("input.ans").forEach(attachKB);
+  }
+  setup();
+}
+
+/* ---- Match ---- */
+function modeMatch(area, c, deck) {
+  const best = store.get("vs_matchbest", {})[c.n];
+  const intro = el("div", { class: "card st-done" }, el("div", { class: "st-big" }, "🧩 Match"),
+    el("p", {}, "Match each Arabic word with its meaning. Tap one card, then its partner. Go as fast as you can — a wrong match adds 1 second!"),
+    best ? el("p", { class: "muted" }, `Your best time: ${best.toFixed(1)} s`) : null,
+    el("button", { class: "btn primary big", onclick: play }, "Start game"));
+  area.replaceChildren(intro);
+  function play() {
+    const pairs = shuffle(deck).slice(0, 6);
+    const tiles = shuffle(pairs.flatMap((w, i) => [{ i, ar: true, w }, { i, ar: false, w }]));
+    let sel = null, left = pairs.length, t0 = performance.now(), pen = 0, raf;
+    const timer = el("div", { class: "mt-timer" }, "0.0");
+    const grid = el("div", { class: "mt-grid" });
+    const tick = () => { timer.textContent = ((performance.now() - t0) / 1000 + pen).toFixed(1); raf = requestAnimationFrame(tick); };
+    tiles.forEach((t) => {
+      const b = el("button", { class: "mt-tile" }, t.ar ? arSpan(t.w.ar) : el("span", {}, t.w.en));
+      b.onclick = () => {
+        if (b.classList.contains("gone")) return;
+        if (t.ar) sayWord(t.w.ar);
+        if (!sel) { sel = { t, b }; b.classList.add("sel"); return; }
+        if (sel.b === b) { b.classList.remove("sel"); sel = null; return; }
+        if (sel.t.i === t.i && sel.t.ar !== t.ar) {
+          [sel.b, b].forEach((x) => { x.classList.remove("sel"); x.classList.add("ok"); setTimeout(() => x.classList.add("gone"), 250); });
+          sel = null; left--;
+          if (!left) { cancelAnimationFrame(raf); const tm = (performance.now() - t0) / 1000 + pen; const bs = store.get("vs_matchbest", {}); const nb = !bs[c.n] || tm < bs[c.n]; if (nb) { bs[c.n] = tm; store.set("vs_matchbest", bs); }
+            saveScore(keyOf(c, { id: "FC-match" }), 1, 1);
+            setTimeout(() => area.replaceChildren(el("div", { class: "card st-done" }, el("div", { class: "st-big" }, `⏱ ${tm.toFixed(1)} seconds`), el("p", {}, nb ? "🎉 New best time!" : `Best: ${bs[c.n].toFixed(1)} s`), el("button", { class: "btn primary big", onclick: play }, "Play again"))), 350); }
+        } else {
+          pen += 1; const a = sel.b; [a, b].forEach((x) => { x.classList.remove("sel"); x.classList.add("bad"); setTimeout(() => x.classList.remove("bad"), 450); }); sel = null;
+        }
+      };
+      grid.append(b);
+    });
+    area.replaceChildren(el("div", { class: "mt-top" }, timer, el("button", { class: "chip", onclick: () => { cancelAnimationFrame(raf); play(); } }, "↺ Restart")), grid);
+    tick();
+  }
+}
+
+/* ---- Listen & Write ---- */
+function modeSpell(area, c, deck) {
+  const list = shuffle(deck.filter((w) => clipFor(w.ar)));
+  let k = 0, g = 0;
+  const box = el("div", { class: "card lr-box" });
+  area.replaceChildren(el("p", { class: "muted" }, "Listen to the word, then write it in Arabic. Vowel marks are optional."), box);
+  function q() {
+    if (k >= list.length) { saveScore(keyOf(c, { id: "FC-spell" }), g, list.length); return box.replaceChildren(el("div", { class: "st-big" }, `${g} / ${list.length} correct`), el("button", { class: "btn primary", onclick: () => modeSpell(area, c, deck) }, "Play again")); }
+    const w = list[k]; let showEn = false;
+    const inp = el("input", { class: "ans lr-input", placeholder: "اكتب ما تسمع", autocomplete: "off" });
+    const hint = el("div", { class: "muted" });
+    const form = el("form", { class: "lr-form", onsubmit: (e) => { e.preventDefault(); if (inp.disabled) return; inp.disabled = true; const ok = arOk(inp.value, w.ar); if (ok) g++; inp.classList.add(ok ? "right" : "wrong");
+      form.append(el("div", { class: "lr-fb " + (ok ? "ok" : "bad") }, el("b", {}, ok ? "Correct! 🎉" : "The answer:"), el("div", { class: "lr-ans" }, arSpan(w.ar, "lr-ar"), el("span", {}, " = " + w.en)), el("button", { type: "button", class: "btn primary", onclick: () => { k++; q(); } }, "Next →"))); form.querySelector(".lr-fb button").focus(); } },
+      inp, el("div", { class: "lr-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => { showEn = !showEn; hint.textContent = showEn ? "Hint: " + w.en : ""; } }, "💡 Hint"), el("button", { class: "btn primary" }, "Check")));
+    box.replaceChildren(el("div", { class: "ts-num" }, `${k + 1} of ${list.length}`), el("div", { class: "lr-prompt" }, el("button", { class: "btn sp-play", onclick: () => sayWord(w.ar) }, "🔊 Play the word")), hint, form);
+    attachKB(inp); sayWord(w.ar); inp.focus();
+  }
+  q();
+}
+
+/* ---- Word Drop ---- */
+function modeDrop(area, c, deck) {
+  const best = store.get("vs_dropbest", {})[c.n] || 0;
+  area.replaceChildren(el("div", { class: "card st-done" }, el("div", { class: "st-big" }, "🌠 Word Drop"),
+    el("p", {}, "Arabic words fall from the sky. Choose the right meaning before each word reaches the ground! You have 3 lives, and the words fall faster as your score goes up."),
+    best ? el("p", { class: "muted" }, `Your best score: ${best}`) : null,
+    el("button", { class: "btn primary big", onclick: play }, "Start game")));
+  function play() {
+    let score = 0, lives = 3, y = 0, speed = 0, cur = null, raf = null, last = 0, stopped = false, wait = false;
+    const sky = el("div", { class: "dr-sky" }); const word = el("div", { class: "dr-word" });
+    const hud = el("div", { class: "dr-hud" }); const opts = el("div", { class: "lr-opts dr-opts" });
+    sky.append(word, el("div", { class: "dr-ground" }));
+    area.replaceChildren(hud, sky, opts);
+    const stop = () => { stopped = true; cancelAnimationFrame(raf); };
+    window.__dropStop = stop;
+    const paintHud = () => hud.replaceChildren(el("span", {}, `⭐ ${score}`), el("span", {}, "❤️".repeat(lives) + "🤍".repeat(3 - lives)));
+    function next() {
+      if (stopped) return;
+      cur = deck[Math.floor(Math.random() * deck.length)]; y = 0; speed = 0.09 + score * 0.006; wait = false;
+      word.replaceChildren(arSpan(cur.ar)); word.className = "dr-word"; word.style.left = (8 + Math.random() * 52) + "%";
+      const o = shuffle([cur, ...pickOthers(deck, cur, 3, "en")]);
+      opts.replaceChildren(...o.map((x) => el("button", { class: "lr-opt", onclick: (e) => pick(x, e.currentTarget, o) }, x.en)));
+      paintHud(); last = performance.now(); raf = requestAnimationFrame(fall);
+    }
+    function fall(t) {
+      if (stopped) return; const dt = Math.min(50, t - last); last = t; y += speed * dt / 10;
+      word.style.top = y + "%";
+      if (y >= 78) return miss(null);
+      raf = requestAnimationFrame(fall);
+    }
+    function pick(x, b, o) {
+      if (wait) return; wait = true; cancelAnimationFrame(raf);
+      if (x === cur) { score++; b.classList.add("right"); word.classList.add("pop"); sayWord(cur.ar); setTimeout(next, 450); }
+      else { b.classList.add("wrong"); miss(o); }
+    }
+    function miss() {
+      wait = true; cancelAnimationFrame(raf); lives--; word.classList.add("hit");
+      [...opts.children].forEach((bb) => { if (bb.textContent === cur.en) bb.classList.add("right"); });
+      paintHud(); sayWord(cur.ar);
+      if (lives <= 0) return setTimeout(over, 900);
+      setTimeout(next, 1100);
+    }
+    function over() {
+      stop(); const bs = store.get("vs_dropbest", {}); const nb = score > (bs[c.n] || 0); if (nb) { bs[c.n] = score; store.set("vs_dropbest", bs); }
+      saveScore(keyOf(c, { id: "FC-drop" }), 1, 1);
+      area.replaceChildren(el("div", { class: "card st-done" }, el("div", { class: "st-big" }, `Game over — ⭐ ${score}`), el("p", {}, nb ? "🎉 New high score!" : `High score: ${bs[c.n]}`), el("button", { class: "btn primary big", onclick: play }, "Play again")));
+    }
+    next();
+  }
 }
 
 /* ---------------- activity page ---------------- */
@@ -1257,9 +1556,10 @@ RENDER.jeopardy = (root, p) => {
 };
 
 function route() {
+  document.onkeydown = null; if (window.__dropStop) { window.__dropStop(); window.__dropStop = null; }
   const h = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   if (h[0] === "ch") return chapterPage(h[1]);
-  if (h[0] === "fc") return flashPage(h[1]);
+  if (h[0] === "fc") return flashPage(h[1], h[2]);
   if (h[0] === "a" || h[0] === "g") return activityPage(h[1], h[2], h[0]);
   home();
 }
